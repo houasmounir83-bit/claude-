@@ -384,8 +384,8 @@ const CHARGE_CATS = ["إيجار","كهرباء وماء","أجور","نقل و�
 function toast(t, bad){ const el = document.createElement("div"); el.className = "toast" + (bad ? " bad" : ""); el.textContent = t; $("#toasts").appendChild(el); setTimeout(() => el.remove(), bad ? 4200 : 2600); }
 
 /* ================= قاعدة البيانات ================= */
-// منتجات من وصل التسليم 030417 (20/11/2026) — تُضاف مرة واحدة فقط، ولا تغيّر منتجًا موجودًا
-const CATALOG_V = 2;
+// منتجات من وصل المورّد 030417 (20/11/2026) — السعر هو سعر الشراء. تُضاف مرة واحدة فقط، ولا تغيّر منتجًا عدّله التاجر
+const CATALOG_V = 3;
 const CATALOG_FAMILIES = [{id:"f1",name:"أكياس كوبتان"},{id:"f2",name:"أكياس مطبوعة"},{id:"f3",name:"أكياس بلاستيك"},{id:"f4",name:"ورق وتغليف"},{id:"f5",name:"علب وأكواب وبركات"}];
 const CATALOG_2 = [
   ["1000000005554","KOBTAN NOIR PK/60 N (11)","f1",860],
@@ -406,18 +406,27 @@ const CATALOG_2 = [
   ["1000000006889","Barquette Plastique 500 CCL 100x10","f5",1020],
 ];
 function applyCatalog(d){
-  if ((d.settings.catalogV || 0) >= CATALOG_V) return 0;
+  const v = d.settings.catalogV || 0;
+  if (v >= CATALOG_V) return 0;
+  if (v === 2){ // النسخة السابقة وضعت السعر في خانة البيع خطأً: ننقله إلى الشراء إن لم يُعدَّل
+    for (const [code, , , price] of CATALOG_2){
+      const p = d.products.find(x => x.code === code);
+      if (p && p.sell === price && !(p.buy > 0)){ p.buy = price; p.sell = 0; }
+    }
+    d.settings.catalogV = CATALOG_V; d._rev = Date.now();
+    return 0;
+  }
   for (const f of CATALOG_FAMILIES) if (!d.families.some(x => x.id === f.id || x.name === f.name)) d.families.push({...f});
   let added = 0;
   for (const [code, name, fam, sell, col] of CATALOG_2){
     if (d.products.some(p => p.code === code)) continue;
     const famId = (d.families.find(x => x.id === fam) || {}).id || "";
-    d.products.push({id:uid(), code, name, familyId:famId, buy:0, sell, sellGros:0, stock:0, colisage:col || 1, min:0}); added++;
+    d.products.push({id:uid(), code, name, familyId:famId, buy:sell, sell:0, sellGros:0, stock:0, colisage:col || 1, min:0}); added++;
   }
   d.settings.catalogV = CATALOG_V;
   return added;
 }
-let catalogAdded = 0;
+let catalogAdded = 0, catalogFixed = false;
 let storageOk = true;
 let db = load();
 function load(){
@@ -451,7 +460,9 @@ function normalize(d){
   for (const k in base) if (d[k] === undefined) d[k] = base[k];
   d.settings = Object.assign(base.settings, d.settings);
   d.drafts = d.drafts || {};
+  const before = d.settings.catalogV || 0;
   const n = applyCatalog(d); if (n){ catalogAdded += n; d._rev = Date.now(); }
+  if (before === 2 && d.settings.catalogV === 3) catalogFixed = true;
   return d;
 }
 function emptyDb(){
@@ -571,7 +582,7 @@ function viewDash(el){
   const top = {}; sMonth.forEach(s => s.lines.forEach(l => { top[l.name] = (top[l.name] || 0) + l.qty * l.price; }));
   const topList = Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const debtors = db.clients.map(c => [c, balance("client", c.id)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const noBuy = db.products.filter(p => !(p.buy > 0)).length;
+  const noBuy = db.products.filter(p => !(p.buy > 0)).length, noSell = db.products.filter(p => !(p.sell > 0)).length;
   const setup = !db.sales.length ? `<div class="card" style="margin-bottom:14px"><h2>👋 ابدأ في 3 خطوات</h2>
     <div class="list-row"><span>1. اكتب اسم مؤسستك ومعلوماتها</span><a class="btn sm" href="#/settings">الإعدادات</a></div>
     <div class="list-row"><span>2. أدخل سعر الشراء والكمية لكل منتج (زر «تعديل»)</span><a class="btn sm" href="#/products">المخزون</a></div>
@@ -582,6 +593,7 @@ function viewDash(el){
   <div class="head"><div><h1>لوحة القيادة</h1><div class="sub">${fdate(t)} — ${esc(db.settings.name)}</div></div>
     <div class="tools only-d"><a class="btn primary big" href="#/sale">🧾 بيع جديد <kbd>F1</kbd></a></div></div>
   ${setup}
+  ${noSell ? `<div class="banner"><span>⚠ ${noSell} منتج بدون سعر بيع، لا يمكن بيعه حتى تكتب سعره.</span><a class="btn sm" href="#/products">إكمال الأسعار</a></div>` : ""}
   ${noBuy ? `<div class="banner"><span>⚠ ${noBuy} منتج بدون سعر شراء، لذلك الأرباح غير دقيقة.</span><a class="btn sm" href="#/products">إكمال الأسعار</a></div>` : ""}
   ${backupOld ? `<div class="banner"><span>💾 لم تحفظ نسخة احتياطية منذ أكثر من أسبوع. بياناتك موجودة في هذا المتصفح فقط.</span><a class="btn sm" href="#/settings">نسخة احتياطية الآن</a></div>` : ""}
   <div class="quick">
@@ -752,7 +764,7 @@ function viewDoc(type, el){
     if (!q){ hideSugg(); return; }
     sItems = db.products.filter(x => x.code.startsWith(q) || x.name.toLowerCase().includes(q)).slice(0, 8); sIdx = -1;
     if (!sItems.length){ sugg.innerHTML = `<div class="empty" style="padding:14px">لا يوجد منتج بهذا الاسم</div>`; }
-    else sugg.innerHTML = sItems.map((x, i) => `<button type="button" role="option" data-si2="${i}"><span><b>${esc(x.name)}</b><br><small class="n">${esc(x.code)}</small></span><span style="text-align:left"><b class="n">${m(C.priceOf(x, cur()))}</b><br><small class="${x.stock <= 0 ? "neg" : ""}">مخزون ${qf(x.stock)}</small></span></button>`).join("");
+    else sugg.innerHTML = sItems.map((x, i) => `<button type="button" role="option" data-si2="${i}"><span><b>${esc(x.name)}</b><br><small class="n">${esc(x.code)}</small></span><span style="text-align:left">${C.priceOf(x, cur()) > 0 ? `<b class="n">${m(C.priceOf(x, cur()))}</b>` : `<b class="neg">بدون سعر</b>`}<br><small class="${x.stock <= 0 ? "neg" : ""}">مخزون ${qf(x.stock)}</small></span></button>`).join("");
     sugg.hidden = false; $("#d-code").setAttribute("aria-expanded", "true");
   }
   $("#d-code").addEventListener("input", showSugg);
@@ -835,6 +847,8 @@ function commitDoc(type){
   const C = DOC[type], d = draft(type), isSale = type === "sale";
   if (!d.lines.length) return toast("الوصل فارغ", true);
   if (d.lines.some(l => !(l.qty > 0))) return toast("توجد كمية غير صحيحة (0 أو فارغة)", true);
+  const noPrice = d.lines.find(l => !(l.price > 0));
+  if (noPrice) return toast(`اكتب سعر ${isSale ? "البيع" : "الشراء"} لـ «${noPrice.name}»`, true);
   if (!isSale && !d.partyId) return toast("اختر المورّد أولًا (F9)", true);
   const t = docTotals(d), paid = Math.min(resolvePaid(d, t), t.total);
   if (!d.partyId && paid < t.total) return toast("البيع بالكونتوار يُدفع كاملًا. اختر زبونًا للبيع بالدَّين.", true);
@@ -1013,7 +1027,7 @@ function viewProducts(el){
     $("#p-table").innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>الكود</th><th>المنتج</th><th>العائلة</th><th class="n">الشراء</th><th class="n">التجزئة</th><th class="n">الجملة</th><th class="n">الهامش</th><th class="n">المخزون</th><th class="n">التعبئة</th><th class="n">القيمة</th><th></th></tr></thead>
       <tbody>${rows.map(p => { const f = db.families.find(x => x.id === p.familyId), mg = p.sell ? (p.sell - p.buy) / p.sell * 100 : 0; return `<tr>
         <td class="n muted">${esc(p.code)}</td><td class="wrap"><b>${esc(p.name)}</b></td><td>${f ? esc(f.name) : "—"}</td>
-        <td class="n">${m(p.buy)}</td><td class="n">${m(p.sell)}</td><td class="n">${p.sellGros ? m(p.sellGros) : "—"}</td><td class="n muted">${p.buy > 0 ? mg.toFixed(0) + "%" : "—"}</td>
+        <td class="n ${p.buy > 0 ? "" : "neg"}">${p.buy > 0 ? m(p.buy) : "—"}</td><td class="n ${p.sell > 0 ? "" : "neg"}">${p.sell > 0 ? m(p.sell) : "أدخل السعر"}</td><td class="n">${p.sellGros ? m(p.sellGros) : "—"}</td><td class="n muted">${p.buy > 0 && p.sell > 0 ? mg.toFixed(0) + "%" : "—"}</td>
         <td><span class="pill ${p.stock <= 0 ? "bad" : p.stock <= p.min ? "warn" : "ok"} n">${qf(p.stock)}</span></td>
         <td class="n muted">${p.colisage > 1 ? p.colisage : "—"}</td><td class="n">${m(Math.max(0, p.stock) * p.buy)}</td>
         <td><div class="acts"><button class="btn sm" data-adj="${p.id}">جرد</button><button class="btn sm" data-ed="${p.id}">تعديل</button><button class="btn sm danger" data-del="${p.id}">حذف</button></div></td></tr>`; }).join("")}</tbody></table>`
@@ -1051,8 +1065,8 @@ function productForm(p, preset, done){
     <div class="grid2"><label class="f">الكود / الباركود<input name="code" value="${esc(v.code)}" placeholder="تلقائي إن تُرك فارغًا" class="n"></label>
       <label class="f">العائلة<select name="familyId"><option value="">—</option>${db.families.map(f => `<option value="${f.id}" ${f.id === v.familyId ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label></div>
     <label class="f">اسم المنتج (Désignation)<input name="name" value="${esc(v.name)}" required></label>
-    <div class="grid3"><label class="f">سعر الشراء<input name="buy" type="number" step="any" min="0" value="${v.buy}" class="n"></label>
-      <label class="f">سعر البيع (تجزئة)<input name="sell" type="number" step="any" min="0" value="${v.sell}" required class="n"></label>
+    <div class="grid3"><label class="f">سعر الشراء<input name="buy" type="number" step="any" min="0" value="${v.buy || ""}" placeholder="0" class="n"></label>
+      <label class="f">سعر البيع (تجزئة)<input name="sell" type="number" step="any" min="0" value="${v.sell || ""}" placeholder="اكتب السعر" class="n"></label>
       <label class="f">سعر الجملة<input name="sellGros" type="number" step="any" min="0" value="${v.sellGros}" class="n"></label></div>
     <div class="grid3"><label class="f">${p ? "المخزون الحالي" : "المخزون الأولي"}<input name="stock" type="number" step="any" value="${v.stock}" class="n"></label>
       <label class="f">التعبئة (وحدة/طرد)<input name="colisage" type="number" step="any" min="1" value="${v.colisage}" class="n"></label>
@@ -1529,7 +1543,8 @@ if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigat
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 const hadLocal = (() => { try { return !!localStorage.getItem(KEY); } catch { return false; } })();
 if (!hadLocal){ try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} }
-if (catalogAdded){ try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} const n = catalogAdded; setTimeout(() => toast(`✓ أُضيف ${n} منتج جديد من وصل 030417`), 600); catalogAdded = 0; }
+if (catalogFixed){ try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} setTimeout(() => toast("✓ تم نقل أسعار وصل 030417 إلى «سعر الشراء». أدخل أسعار البيع."), 600); catalogFixed = false; }
+if (catalogAdded){ try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} const n = catalogAdded; setTimeout(() => toast(`✓ أُضيف ${n} منتج من وصل المورّد 030417 (بسعر الشراء)`), 600); catalogAdded = 0; }
 route();
 enhance(document);
 cloudInit();
