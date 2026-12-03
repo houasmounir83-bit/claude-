@@ -3,12 +3,12 @@ import qrcode, cv2
 from PIL import Image, ImageDraw, ImageFont
 from pathlib import Path
 
-MEMBERS = [  # (الاسم الظاهر, المحتوى داخل الرمز)
-    ("أنا",   "FAMILY-01-ME"),
-    ("أمي",   "FAMILY-02-MOM"),
-    ("أبي",   "FAMILY-03-DAD"),
-    ("أخي",   "FAMILY-04-BROTHER"),
-    ("أختي",  "FAMILY-05-SISTER"),
+MEMBERS = [  # (الاسم الظاهر, المحتوى داخل الرمز) — صيغة العائلة: 2026000F + رقم من 6 خانات
+    ("أنا",   "2026000F000001"),
+    ("أمي",   "2026000F000002"),
+    ("أبي",   "2026000F000003"),
+    ("أخي",   "2026000F000004"),
+    ("أختي",  "2026000F000005"),
 ]
 OUT = Path(__file__).parent
 F = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
